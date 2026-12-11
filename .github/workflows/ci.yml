@@ -37,7 +37,7 @@ jobs:
 
       - name: Check shell scripts
         run: |
-          shellcheck -x \
+          shellcheck -x -P SCRIPTDIR \
             bin/compile \
             bin/detect \
             test/buildpack_test.sh \
