@@ -28,6 +28,7 @@ jobs:
             gnupg \
             gzip \
             libgssapi-krb5-2 \
+            odbcinst \
             shellcheck \
             unixodbc
 
