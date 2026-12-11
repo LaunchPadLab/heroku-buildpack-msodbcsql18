@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+BUILD_DIR="${1:?BUILD_DIR is required}"
+CACHE_DIR="${2:?CACHE_DIR is required}"
+ENV_DIR="${3:?ENV_DIR is required}"
+BUILDPACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=../lib/package.sh
+source "${BUILDPACK_DIR}/lib/package.sh"
+
+fail() {
+  echo " !     $*" >&2
+  exit 1
+}
+
+checksum_valid() {
+  local path="$1"
+
+  [[ -f "${path}" ]] &&
+    echo "${MSODBCSQL_PACKAGE_SHA256}  ${path}" | sha256sum --check --status
+}
+
+[[ "${STACK:-}" == "heroku-26" ]] ||
+  fail "This buildpack supports only the heroku-26 stack."
+
+[[ "$(uname -m)" == "x86_64" ]] ||
+  fail "This buildpack supports only the amd64 architecture."
+
+for command in curl dpkg-deb ldd sha256sum; do
+  command -v "${command}" >/dev/null ||
+    fail "Required build command is unavailable: ${command}"
+done
+
+accept_eula=""
+if [[ -f "${ENV_DIR}/ACCEPT_EULA" ]]; then
+  accept_eula="$(tr -d '\r\n' < "${ENV_DIR}/ACCEPT_EULA")"
+fi
+[[ "${accept_eula}" == "Y" ]] ||
+  fail "Set ACCEPT_EULA=Y to accept the Microsoft ODBC Driver 18 license."
+
+echo "-----> Installing Microsoft ODBC Driver ${MSODBCSQL_PACKAGE_VERSION} for SQL Server"
+
+mkdir -p "${CACHE_DIR}"
+package_path="${CACHE_DIR}/${MSODBCSQL_PACKAGE}"
+
+if [[ -L "${package_path}" ]]; then
+  rm -f "${package_path}"
+fi
+
+if checksum_valid "${package_path}"; then
+  echo "       Reusing checksum-verified package cache"
+else
+  rm -f "${package_path}"
+  temporary_package="$(mktemp "${CACHE_DIR}/.${MSODBCSQL_PACKAGE}.download.XXXXXX")"
+  trap 'rm -f "${temporary_package}"' EXIT
+
+  echo "       Downloading package from packages.microsoft.com"
+  curl \
+    --fail \
+    --location \
+    --proto '=https' \
+    --retry 3 \
+    --show-error \
+    --silent \
+    --tlsv1.2 \
+    --output "${temporary_package}" \
+    "${MSODBCSQL_PACKAGE_URL}"
+
+  checksum_valid "${temporary_package}" ||
+    fail "Microsoft package checksum verification failed."
+
+  mv "${temporary_package}" "${package_path}"
+  trap - EXIT
+fi
+
+vendor_root="${BUILD_DIR}/.microsoft"
+driver_root="${vendor_root}/opt/microsoft/msodbcsql18"
+driver_path="${driver_root}/lib64/${MSODBCSQL_DRIVER_LIBRARY}"
+license_path="${vendor_root}/usr/share/doc/msodbcsql18/LICENSE.txt"
+
+rm -rf "${vendor_root}"
+mkdir -p "${vendor_root}"
+dpkg-deb --extract "${package_path}" "${vendor_root}"
+
+[[ -f "${driver_path}" ]] ||
+  fail "The verified package did not contain the expected driver library."
+[[ -f "${license_path}" ]] ||
+  fail "The verified package did not contain Microsoft's license terms."
+
+touch "${driver_root}/ACCEPT_EULA"
+
+if ! ldd_output="$(ldd "${driver_path}" 2>&1)"; then
+  echo "${ldd_output}" >&2
+  fail "Unable to inspect Microsoft ODBC Driver runtime dependencies."
+fi
+if grep -q "not found" <<< "${ldd_output}"; then
+  echo "${ldd_output}" >&2
+  fail "Microsoft ODBC Driver runtime dependencies are missing."
+fi
+
+mkdir -p "${vendor_root}/odbc" "${BUILD_DIR}/.profile.d"
+profile_path="${BUILD_DIR}/.profile.d/launchpad-msodbcsql18.sh"
+cat > "${profile_path}" <<EOF
+#!/usr/bin/env bash
+
+export ODBCSYSINI="\${HOME}/.microsoft/odbc"
+export LD_LIBRARY_PATH="\${HOME}/.microsoft/opt/microsoft/msodbcsql18/lib64\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
+
+mkdir -p "\${ODBCSYSINI}"
+cat > "\${ODBCSYSINI}/odbcinst.ini" <<ODBC_CONFIG
+[ODBC Driver 18 for SQL Server]
+Description=Microsoft ODBC Driver 18 for SQL Server
+Driver=\${HOME}/.microsoft/opt/microsoft/msodbcsql18/lib64/${MSODBCSQL_DRIVER_LIBRARY}
+UsageCount=1
+ODBC_CONFIG
+EOF
+
+chmod 0644 "${profile_path}"
+
+echo "       Verified SHA-256 ${MSODBCSQL_PACKAGE_SHA256}"
+echo "       Preserved Microsoft license at .microsoft/usr/share/doc/msodbcsql18/LICENSE.txt"
+echo "-----> Microsoft ODBC Driver 18 installation complete"
