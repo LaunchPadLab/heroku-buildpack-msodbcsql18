@@ -71,6 +71,18 @@ HOME="${build_dir}" bash -c '
 odbcinst_path="${build_dir}/.microsoft/odbc/odbcinst.ini"
 assert_contains "${odbcinst_path}" "Driver=${driver_path}"
 
+sentinel_path="${workspace}/sentinel"
+printf 'must remain unchanged\n' > "${sentinel_path}"
+rm -f "${package_path}"
+ln -s "${sentinel_path}" "${package_path}"
+rm -rf "${build_dir}"
+STACK=heroku-26 "${REPOSITORY_ROOT}/bin/compile" \
+  "${build_dir}" "${cache_dir}" "${env_dir}"
+[[ "$(cat "${sentinel_path}")" == "must remain unchanged" ]] ||
+  fail "Compile followed a symlinked package cache entry."
+[[ ! -L "${package_path}" ]] ||
+  fail "Compile retained a symlinked package cache entry."
+
 printf 'tampered\n' > "${package_path}"
 rm -rf "${build_dir}"
 STACK=heroku-26 "${REPOSITORY_ROOT}/bin/compile" \

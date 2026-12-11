@@ -13,25 +13,33 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    container:
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
     steps:
-      - uses: actions/checkout@v4
-
       - name: Install test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes \
+          apt-get update
+          apt-get install --yes \
+            ca-certificates \
+            curl \
+            dpkg \
+            git \
             gnupg \
+            gzip \
             libgssapi-krb5-2 \
             shellcheck \
             unixodbc
 
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
       - name: Check shell scripts
         run: |
-          shellcheck \
+          shellcheck -x \
             bin/compile \
             bin/detect \
-            lib/package.sh \
             test/buildpack_test.sh \
             test/verify_microsoft_metadata.sh
 

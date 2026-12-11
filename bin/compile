@@ -45,11 +45,15 @@ echo "-----> Installing Microsoft ODBC Driver ${MSODBCSQL_PACKAGE_VERSION} for S
 mkdir -p "${CACHE_DIR}"
 package_path="${CACHE_DIR}/${MSODBCSQL_PACKAGE}"
 
+if [[ -L "${package_path}" ]]; then
+  rm -f "${package_path}"
+fi
+
 if checksum_valid "${package_path}"; then
   echo "       Reusing checksum-verified package cache"
 else
   rm -f "${package_path}"
-  temporary_package="${package_path}.download"
+  temporary_package="$(mktemp "${CACHE_DIR}/.${MSODBCSQL_PACKAGE}.download.XXXXXX")"
   trap 'rm -f "${temporary_package}"' EXIT
 
   echo "       Downloading package from packages.microsoft.com"
