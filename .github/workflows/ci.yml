@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            gnupg \
+            libgssapi-krb5-2 \
+            shellcheck \
+            unixodbc
+
+      - name: Check shell scripts
+        run: |
+          shellcheck \
+            bin/compile \
+            bin/detect \
+            lib/package.sh \
+            test/buildpack_test.sh \
+            test/verify_microsoft_metadata.sh
+
+      - name: Verify Microsoft repository metadata
+        run: test/verify_microsoft_metadata.sh
+
+      - name: Test buildpack
+        run: test/buildpack_test.sh
